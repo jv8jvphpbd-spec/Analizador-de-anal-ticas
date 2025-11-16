@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Parseador Analítica → Informe</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial; padding:20px; max-width:900px; margin:auto; }
+    textarea { width:100%; height:220px; font-family: monospace; padding:10px; }
+    button { padding:10px 14px; margin-top:8px; cursor:pointer; }
+    .output { border:1px solid #ddd; padding:12px; margin-top:12px; white-space:pre-wrap; background:#fafafa; border-radius:6px; }
+  </style>
+</head>
+<body>
+  <h1>Analítica → Formato Informe</h1>
+  <textarea id="input" placeholder="Pega aquí la analítica"></textarea>
+  <button id="process">Procesar</button>
+  <button id="clear">Limpiar</button>
+  <div id="output" class="output"></div>
+
+<script>
+(() => {
+  const params = {
+    'Glu':  { names: ['glucosa','glu'], label:'Glu' },
+    'Cr':   { names: ['creatinina','cr'], label:'Cr' },
+    'Filtrado': { names: ['filtrado glomerular','filtrado','tfge','egfr'], label:'Filtrado' },
+    'Na':   { names: ['sodio','na'], label:'Na' },
+    'K':    { names: ['potasio','k'], label:'K' },
+    'Ca corregido': { names: ['calcio corregido','ca corregido'], label:'Ca corregido' },
+    'Mg':   { names: ['magnesio','mg'], label:'Mg' },
+    'GOT':  { names: ['got','ast'], label:'GOT' },
+    'GPT':  { names: ['gpt','alt'], label:'GPT' },
+    'LDH':  { names: ['ldh','lactato deshidrogenasa'], label:'LDH' },
+    'Bi':   { names: ['bilirrubina','bi'], label:'Bi' },
+    'proBNP': { names: ['pro-bnp','probnp','pro bnp','nt-probnp','nt probnp','pro péptido natriurético'], label:'pro BNP' },
+    'PCR':  { names: ['pcr','proteina c reactiva','proteína c reactiva'], label:'PCR' },
+    'Proca': { names: ['procalcitonina','pct','proca'], label:'Proca' },
+
+    'Trop': { names: ['troponina','tni','tnt','alta sensibilidad','tius'], label:'Troponina' },
+
+    'TSH': { names: ['tsh'], label:'TSH' },
+
+    'Hb':  { names: ['hemoglobina','hb'], label:'Hb' },
+    'Leucos': { names: ['leucocitos','leucos','wbc'], label:'Leucos' },
+    'N%':  { names: ['neutrofilos','neutrófilos','n%'], label:'N%' },
+    'Plaq': { names: ['plaquetas','plt','plaq'], label:'Plaq' },
+
+    'INR': { names: ['inr'], label:'INR' },
+    'TTPa': { names: ['ttpa','aptt','ptt','tromboplastina parcial activada'], label:'TTPa' },
+    'TP': { names: ['tiempo de protrombina','tp'], label:'TP' }
+  };
+
+  function sanitizeText(s){
+    if(!s) return '';
+    s = s.replace(/\u00A0/g,' ').replace(/\r/g,' ').toLowerCase();
+    s = s.replace(/mg\/dl|mmol\/l|u\/l|g\/dl|%|x10\^3|10\^3|\/µl|\/ul|pg\/ml|ng\/l|meq\/l/gi,'');
+    return s;
+  }
+
+  function extractNumberAround(text, idx) {
+    const after = text.slice(idx, idx+120);
+    const numRegex = /([<>]?\s*-?\d{1,4}(?:[.,]\d{1,6})?(?:e[+-]?\d+)?)/i;
+    const m = after.match(numRegex);
+    if(m) {
+      let raw = m[1].replace(/<|>/g,'').trim().replace(',', '.');
+      const val = parseFloat(raw);
+      if(!isNaN(val)) return val;
+    }
+    return null;
+  }
+
+  function formatNumber(key,val){
+    if(key === 'Leucos') return val.toFixed(3);
+    if(key === 'Plaq') {
+      if(val >= 1000) return (val/1000).toFixed(3);
+      return val.toFixed(3);
+    }
+    if(Number.isInteger(val)) return val.toString();
+    return (Math.round(val*1000)/1000).toString();
+  }
+
+  function process(raw){
+    let s = sanitizeText(raw);
+    const out = {
+      'Bioquímica': {},
+      'TIUS': {},
+      'TSH': {},
+      'Hemo': {},
+      'Coagulación': {}
+    };
+
+    for(const key in params){
+      const info = params[key];
+      let found = false, num=null;
+
+      for(const variant of info.names){
+        const rx = new RegExp(variant,'i');
+        const m = s.match(rx);
+        if(m){
+          found = true;
+          num = extractNumberAround(s, m.index);
+          break;
+        }
+      }
+
+      if(found && num!==null){
+        if(['Glu','Cr','Filtrado','Na','K','Ca corregido','Mg','GOT','GPT','LDH','Bi','proBNP','PCR','Proca'].includes(key))
+          out['Bioquímica'][info.label] = formatNumber(key,num);
+        else if(key==='Trop')
+          out['TIUS'][info.label] = formatNumber(key,num);
+        else if(key==='TSH')
+          out['TSH']['TSH'] = formatNumber(key,num);
+        else if(['Hb','Leucos','N%','Plaq'].includes(key))
+          out['Hemo'][info.label] = formatNumber(key,num);
+        else if(['INR','TTPa','TP'].includes(key))
+          out['Coagulación'][info.label] = formatNumber(key,num);
+      }
+    }
+
+    return out;
+  }
+
+  function buildOutput(o){
+    const order = ['Bioquímica','TIUS','TSH','Hemo','Coagulación'];
+    let lines = [];
+    for(const cat of order){
+      const keys = Object.keys(o[cat]);
+      if(keys.length===0) continue;
+      const parts = keys.map(k => `${k}: ${o[cat][k]}`).join(', ');
+      lines.push(`-${cat}: ${parts}`);
+    }
+    return lines.join("\n");
+  }
+
+  document.getElementById('process').addEventListener('click',()=>{
+    const raw = document.getElementById('input').value;
+    const parsed = process(raw);
+    document.getElementById('output').textContent = buildOutput(parsed);
+  });
+
+  document.getElementById('clear').addEventListener('click',()=>{
+    document.getElementById('input').value='';
+    document.getElementById('output').textContent='';
+  });
+})();
+</script>
+</body>
+</html>
